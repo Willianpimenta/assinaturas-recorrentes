@@ -1,0 +1,45 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: assinaturas
+      POSTGRES_PASSWORD: assinaturas
+      POSTGRES_DB: assinaturas
+    ports:
+      - "5435:5432"
+    volumes:
+      - dados:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U assinaturas"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: .
+    ports:
+      - "3335:3335"
+    environment:
+      DATABASE_URL: postgres://assinaturas:assinaturas@db:5432/assinaturas
+      PROVEDOR_URL: http://simulador:3336
+      WEBHOOK_SEGREDO: ${WEBHOOK_SEGREDO:-troque-este-segredo-em-producao}
+      SIMULACAO: "true"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Faz o papel do provedor de pagamento. É outro processo, como na vida real.
+  simulador:
+    build: .
+    command: node dist/simulador/server.js
+    environment:
+      WEBHOOK_URL: http://api:3335/api/webhooks/pagamentos
+      WEBHOOK_SEGREDO: ${WEBHOOK_SEGREDO:-troque-este-segredo-em-producao}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3336/saude"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  dados:

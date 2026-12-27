@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: assinaturas
+          POSTGRES_PASSWORD: assinaturas
+          POSTGRES_DB: assinaturas
+        ports: ["5435:5432"]
+        options: --health-cmd "pg_isready -U assinaturas" --health-interval 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: testes
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sobe tudo com um comando
+        run: docker compose up -d --build --wait
+      - name: Assina, paga por webhook e renova no mês seguinte
+        run: |
+          API=localhost:3335/api
+          enviar() { curl -fsS "$API/$1" -H 'Content-Type: application/json' -d "$2"; }
+          PLANO=$(enviar planos '{"nome":"CI","precoCentavos":1000,"intervalo":"mensal"}' | jq .id)
+          ID=$(enviar assinaturas "{\"cliente\":{\"nome\":\"CI\",\"email\":\"ci@exemplo.com\"},\"planoId\":$PLANO,\"cartao\":\"cartao_ok\"}" | jq .id)
+          sleep 1
+          curl -fsS "$API/assinaturas/$ID" | jq -e '.status == "ativa"'
+          enviar relogio/avancar '{"dias":32}'
+          curl -fsS "$API/assinaturas/$ID" | jq -e '[.faturas[].status] == ["paga", "paga"]'
+          curl -fsS localhost:3335/ | grep -q 'Assinaturas'
+      - name: Dados de exemplo
+        run: docker compose exec -T api node dist/scripts/seed.js
+      - if: failure()
+        run: docker compose logs
